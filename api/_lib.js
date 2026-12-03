@@ -31,6 +31,22 @@ export async function rpc(fn, args) {
   return r.body;
 }
 
+// A signed download link for a file in a MAIN-project storage bucket (service role; works whether the bucket is
+// public or private - 3 Dec: Seaspeed could not open tank / cleaning certificates through the plain public URL).
+// `path` may be a bucket path or a full public / signed URL of that bucket; returns null when it cannot sign.
+export async function signedFileUrl(bucket, path, expiresIn = 3600) {
+  let p = String(path || "").trim();
+  if (!p) return null;
+  const m = p.match(/\/storage\/v1\/object\/(?:public|sign|authenticated)\/([^/]+)\/([^?]+)/);
+  if (m) { bucket = decodeURIComponent(m[1]); p = decodeURIComponent(m[2]); }
+  const r = await call(`${MAIN_URL}/storage/v1/object/sign/${encodeURIComponent(bucket)}/${p.split("/").map(encodeURIComponent).join("/")}`, {
+    method: "POST", headers: { apikey: MAIN_SERVICE, authorization: `Bearer ${MAIN_SERVICE}`, "content-type": "application/json" },
+    body: JSON.stringify({ expiresIn }),
+  });
+  const s = r.ok && r.body && (r.body.signedURL || r.body.signedUrl);
+  return s ? `${MAIN_URL}/storage/v1${s.startsWith("/") ? "" : "/"}${s}` : null;
+}
+
 // Who is calling: verifies the portal-project JWT, then resolves the portal user + account in the main project.
 export async function caller(req) {
   const preview = String(req.headers["x-genesis-preview"] || "").trim();
