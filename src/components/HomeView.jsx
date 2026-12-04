@@ -7,7 +7,7 @@ import { fetchAttention, fetchAccounts } from "../crm/lib/crmApi.js";
 // Three parts: greeting + what needs attention today, the three sections with their live numbers and quick
 // links, and the tools shared by everyone. Quiet, card-based, one accent per section.
 const INK = "#231E1E", MUTED = "#8a8578", LINE = "#e6e2d8", BG = "#fff";
-const SECTIONS = { inv: "#231E1E", quotes: "#F09128", hr: "#2E7D5B", crm: "#6B46C1" };
+const SECTIONS = { inv: "#231E1E", quotes: "#F09128", jobs: "#1f6fb2", hr: "#2E7D5B", crm: "#6B46C1" };
 const today = () => new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
 function Stat({ label, value, onClick, tone }) {
@@ -61,7 +61,7 @@ function Tool({ icon, title, sub, onClick }) {
   );
 }
 
-export default function HomeView({ user, profile, tanks, qcounts, hrStatus = {}, crmAllowed = false, pendingCount = 0, requestCount = 0, eventCount = 0, partyAtt = {}, onGo }) {
+export default function HomeView({ user, profile, tanks, qcounts, jcounts = {}, hrStatus = {}, crmAllowed = false, pendingCount = 0, requestCount = 0, eventCount = 0, partyAtt = {}, onGo }) {
   const [crm, setCrm] = useState(null);
   useEffect(() => { if (!crmAllowed) return; Promise.all([fetchAccounts(), fetchAttention()]).then(([a, att]) => setCrm({ accounts: a, att })).catch(() => setCrm(null)); }, [crmAllowed]);
   const fleet = tanks.filter((t) => t.ownership !== "THIRD_PARTY" && t.ownership !== "CUSTOMER_OWNED");
@@ -90,6 +90,7 @@ export default function HomeView({ user, profile, tanks, qcounts, hrStatus = {},
     longTransit && { count: longTransit, text: "tanks in transit over 45 days - arrival probably not entered", onClick: () => onGo("arrival"), tone: "#C53030" },
     noEta && { count: noEta, text: "export tanks without an ETA at POD", onClick: () => onGo("depotout"), tone: "#B7791F" },
     testsDue && { count: testsDue, text: "tanks with a test due within 60 days", onClick: () => onGo("reports"), tone: "#1f6fb2" },
+    hrStatus.birthdays && hrStatus.birthdays.length && { count: hrStatus.birthdays.length, text: `birthday today: ${hrStatus.birthdays.map((b) => b.name).join(", ")} - send a wish`, onClick: () => onGo("h:updates"), tone: "#B83280" },
     hrStatus.approvals && { count: hrStatus.approvals, text: "HR requests waiting for your approval", onClick: () => onGo("h:approvals"), tone: SECTIONS.hr },
     isHr && hrStatus.expiring && { count: hrStatus.expiring, text: "staff documents expiring within 90 days", onClick: () => onGo("h:people"), tone: "#C53030" },
     crm && crm.att.filter((x) => x.kind === "OVERDUE").length && { count: crm.att.filter((x) => x.kind === "OVERDUE").length, text: "customer follow-ups overdue", onClick: () => onGo("c:activities"), tone: "#C53030" },
@@ -139,7 +140,15 @@ export default function HomeView({ user, profile, tanks, qcounts, hrStatus = {},
             { label: "Confirmed", value: qcounts.CONFIRMED || 0, onClick: () => onGo("q:list:CONFIRMED"), tone: "#2E7D5B" },
             { label: "Lost", value: qcounts.LOST || 0, onClick: () => onGo("q:list:LOST"), tone: qcounts.LOST ? "#C53030" : undefined },
           ]}
-          links={[{ label: "+ New quote", onClick: () => onGo("q:new") }, { label: "Invoices", onClick: () => onGo("q:invoices") }, { label: "Sailings & rates", onClick: () => onGo("q:sailings") }, { label: "Profitability", onClick: () => onGo("q:profit") }, { label: "Compatibility", onClick: () => onGo("q:compat") }]} />
+          links={[{ label: "+ New quote", onClick: () => onGo("q:new") }, { label: "Customers & vendors", onClick: () => onGo("q:parties") }, { label: "Sailings & rates", onClick: () => onGo("q:sailings") }, { label: "Profitability", onClick: () => onGo("q:profit") }, { label: "Compatibility", onClick: () => onGo("q:compat") }]} />
+        <Section title="Jobs" desc="Jobs from confirmed quotes: tanks, bill of lading, cost booking, invoices, closing" accent={SECTIONS.jobs} icon={"\u2691"} cta="Open" onOpen={() => onGo("q:jobs")}
+          stats={[
+            { label: "Open jobs", value: jcounts.open || 0, onClick: () => onGo("q:jobs") },
+            { label: "Pending allocation", value: pendingCount || 0, onClick: () => onGo("pending"), tone: pendingCount ? "#B7791F" : undefined },
+            { label: "Awaiting ops closing", value: jcounts.ops || 0, onClick: () => onGo("q:jobs:ops"), tone: jcounts.ops ? "#B7791F" : undefined },
+            { label: "Awaiting fin closing", value: jcounts.fin || 0, onClick: () => onGo("q:jobs:fin"), tone: jcounts.fin ? "#1f6fb2" : undefined },
+          ]}
+          links={[{ label: "All jobs", onClick: () => onGo("q:jobs") }, { label: "Invoicing", onClick: () => onGo("q:billing") }, { label: "Invoice control", onClick: () => onGo("q:invoices") }, { label: "Closed jobs", onClick: () => onGo("q:jobs:closed") }]} />
         <Section title="HR" desc="Attendance, leave, approvals, people, loans, updates" accent={SECTIONS.hr} icon={"☺"} cta="Open" onOpen={() => onGo(quickHr ? quickHr.key : "h:me")}
           stats={isHr ? [
             { label: "Active staff", value: hrStatus.active || 0, onClick: () => onGo("h:people") },

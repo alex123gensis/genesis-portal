@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { MASTER_KINDS, fetchMaster, saveMaster, deleteMaster, verifyManager, syncDepotsFromInventory } from "../lib/masterApi.js";
 import ManagerApproval from "./ManagerApproval.jsx";
+import { saveWorkbook } from "../../lib/saveAs.js";
 
 const INPUT = { width: "100%", padding: "8px 9px", border: "1px solid #ccc", borderRadius: 4, fontSize: 13, boxSizing: "border-box" };
 const LABEL = { fontSize: 10, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase", color: "#8a8578", display: "block", marginBottom: 3 };
@@ -75,7 +76,7 @@ export default function DataMasterView({ onChanged, onOpenParties }) {
       const l = rows[k.key]; if (!l) return;
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(l.map((r) => { const o = {}; k.fields.forEach(([f, label]) => { o[label.replace(" *", "")] = r[f] ?? ""; }); return o; })), k.label.replace(/[\\/?*[\]:]/g, " ").slice(0, 31));
     });
-    XLSX.writeFile(wb, `Genesis-Data-Master-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    saveWorkbook(wb, `Genesis-Data-Master-${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
   const loadAll = async () => { for (const k of MASTER_KINDS) if (!rows[k.key]) await load(k.key); };
 

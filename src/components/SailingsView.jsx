@@ -1,123 +1,213 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../api.js";
-import SailingsUpload from "./SailingsUpload.jsx";
-import PortSelect, { usePorts } from "./PortSelect.jsx";
-import { CARD, INPUT, BTN, PRIMARY, DANGER, MUTED, ORANGE, GREEN, RED, AMBER, LINE, Field, Pill, Msg, Empty, fmtD, fmtDT, downloadCsv } from "../ui.jsx";
+import { useEffect, useMemo, useState } from "react";
+import * as XLSX from "xlsx";
+import { fetchSailings, upsertSailing, deleteSailing, fetchSlotRates, upsertSlotRate, deleteSlotRate } from "../lib/tanksApi.js";
+import { saveWorkbook } from "../lib/saveAs.js";
 
-const DG = ["Not stated", "Accepted", "Restricted", "Not accepted"];
-const SPACE = ["Offered", "Requested", "Awaiting", "Confirmed", "Full", "Closed"];
-const toLocal = (iso) => { if (!iso) return ""; const d = new Date(iso); if (isNaN(d)) return ""; const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
-const toIso = (local) => { if (!local) return ""; const d = new Date(local); return isNaN(d) ? "" : d.toISOString(); };
-const EMPTY = { vessel: "", voyage: "", operator: "", service: "", pol: "", pod: "", via: "", etd: "", eta: "", gate_open: "", gate_cutoff: "", doc_cutoff: "", dg: "Accepted", space: "Offered", dg_notes: "", notes: "", slot_rate: "", dg_surcharge: "" };
-const daysTo = (d) => (d ? Math.round((new Date(d + "T00:00:00") - new Date(new Date().toDateString())) / 86400000) : null);
+const INPUT = { width: "100%", padding: "7px 8px", border: "1px solid #ccc", borderRadius: 4, fontSize: 13, boxSizing: "border-box" };
+const LABEL = { fontSize: 10, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase", color: "#8a8578", display: "block", marginBottom: 3 };
+const CARD = { border: "1px solid #e0ddd3", borderRadius: 8, background: "#fff", padding: 12, marginBottom: 10 };
+const BTN = (solid, color = "#231E1E") => ({ padding: "7px 11px", border: solid ? "none" : `1px solid ${color}`, borderRadius: 4, background: solid ? color : "#fff", color: solid ? "#fff" : color, fontWeight: 700, fontSize: 12, cursor: "pointer" });
+const TH = { textAlign: "left", padding: "6px 8px", fontSize: 11, color: "#8a8578", textTransform: "uppercase", letterSpacing: "0.04em", borderBottom: "1px solid #e0ddd3", whiteSpace: "nowrap" };
+const TD = { padding: "6px 8px", fontSize: 13, borderBottom: "1px solid #f0ede6", verticalAlign: "top" };
+const F = ({ label, children, span }) => <div style={{ gridColumn: span ? "1 / -1" : "auto" }}><label style={LABEL}>{label}</label>{children}</div>;
 
-function Editor({ value, ports, portMaster, onSaved, onClose }) {
-  const [d, setD] = useState(() => ({ ...EMPTY, ...value, eta: value.eta || "", gate_open: toLocal(value.gate_open), gate_cutoff: toLocal(value.gate_cutoff), doc_cutoff: toLocal(value.doc_cutoff) }));
-  const [busy, setBusy] = useState(false); const [err, setErr] = useState(null);
-  const set = (k) => (e) => setD((p) => ({ ...p, [k]: e.target.value }));
-  const save = async (e) => {
-    e.preventDefault();
-    if (!d.vessel.trim() || !d.pol.trim() || !d.pod.trim()) return setErr("Vessel, POL and POD are needed.");
-    if (!d.etd) return setErr("ETD at POL is needed.");
-    setBusy(true); setErr(null);
-    try {
-      const row = { ...d, id: value.id || "", gate_open: toIso(d.gate_open), gate_cutoff: toIso(d.gate_cutoff), doc_cutoff: toIso(d.doc_cutoff) };
-      await api("/api/sailings", { method: "POST", body: { row } }); await onSaved();
-    } catch (x) { setErr(x.message); setBusy(false); }
-  };
-  const del = async () => { if (!window.confirm("Remove this sailing from the schedule?")) return; try { await api(`/api/sailings?id=${encodeURIComponent(value.id)}`, { method: "DELETE" }); await onSaved(); } catch (x) { setErr(x.message); } };
+export const SAILING_STATUS = {
+  BOOKING_PENDING: { label: "Booking pending", color: "#C9862A" },
+  BOOKED: { label: "Booked", color: "#2B6CB0" },
+  ETD_CONFIRMED: { label: "ETD confirmed", color: "#0F766E" },
+  SAILED: { label: "Sailed", color: "#2E7D5B" },
+  ARRIVED: { label: "Arrived", color: "#231E1E" },
+  DELAYED: { label: "Delayed", color: "#C53030" },
+  ROLLED: { label: "Rolled", color: "#C53030" },
+  CANCELLED: { label: "Cancelled", color: "#718096" },
+  CLOSED: { label: "Closed", color: "#718096" },
+};
+const Pill = ({ s }) => { const d = SAILING_STATUS[s] || { label: s, color: "#8a8578" }; return <span style={{ background: d.color, color: "#fff", padding: "2px 8px", borderRadius: 10, fontSize: 10, fontWeight: 700, whiteSpace: "nowrap" }}>{d.label.toUpperCase()}</span>; };
+const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const daysTo = (d) => d ? Math.round((new Date(d + "T00:00:00") - new Date(new Date().toDateString())) / 86400000) : null;
+
+const SAILING_FIELDS = [
+  ["job_number", "Job"], ["status", "Status", "status"], ["pol", "POL"], ["pod", "POD"], ["via", "Via"], ["customer", "Customer"], ["product", "Product"],
+  ["tank_count", "Tanks", "number"], ["tank_numbers", "Tank numbers", "text", true], ["carrier", "Carrier / VOA"], ["vessel", "Vessel"], ["voyage", "Voyage"],
+  ["etd", "ETD", "date"], ["atd", "ATD", "date"], ["eta_pod", "ETA POD", "date"], ["ata_pod", "ATA POD", "date"], ["handler", "Handler"], ["last_update", "Last update", "date"],
+  ["source", "Source (mail subject)", "text", true], ["notes", "Notes / action", "area", true],
+];
+const RATE_FIELDS = [
+  ["carrier", "Carrier / VOA"], ["pol", "POL"], ["pod", "POD"], ["via", "Via"], ["rate_usd_per_20", "USD per 20'", "number"], ["rate_basis", "Basis"],
+  ["valid_from", "Valid from", "date"], ["valid_until", "Valid until", "date"], ["transit_days", "Transit days", "number"], ["quoted_on", "Quoted on", "date"], ["quoted_by", "Quoted by"],
+  ["free_days_pol", "Free days POL", "number"], ["free_days_pod", "Free days POD", "number"], ["demurrage_rate", "Demurrage / detention"], ["service", "Service / vessel", "text", true],
+  ["surcharges", "Surcharges", "area", true], ["dg_surcharge", "DG surcharge", "text", true], ["notes", "Notes", "area", true],
+];
+
+function EditForm({ fields, value, onSave, onCancel, onDelete }) {
+  const [d, setD] = useState(() => { const o = {}; fields.forEach(([k]) => { o[k] = value[k] == null ? "" : String(value[k]); }); return o; });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const save = async () => { setBusy(true); try { await onSave({ ...value, ...d }); } catch (e) { setErr(e.message || String(e)); } setBusy(false); };
   return (
-    <form onSubmit={save} style={{ ...CARD, borderColor: ORANGE, marginBottom: 14 }}>
-      <div style={{ fontWeight: 800, marginBottom: 10 }}>{value.id ? "Edit sailing" : "Add a sailing"}</div>
-      <Msg text={err} onClose={() => setErr(null)} />
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 10 }}>
-        <Field label="Vessel"><input style={INPUT} value={d.vessel} onChange={set("vessel")} required /></Field>
-        <Field label="Voyage"><input style={INPUT} value={d.voyage} onChange={set("voyage")} /></Field>
-        <Field label="Operator / line"><input style={INPUT} value={d.operator} onChange={set("operator")} /></Field>
-        <Field label="Service"><input style={INPUT} value={d.service} onChange={set("service")} /></Field>
-        <Field label="Port of loading (POL)"><PortSelect ports={portMaster} value={d.pol} onChange={(v) => setD({ ...d, pol: v })} required /></Field>
-        <Field label="Port of discharge (POD)"><PortSelect ports={portMaster} value={d.pod} onChange={(v) => setD({ ...d, pod: v })} required /></Field>
-        <Field label="Via / transhipment"><input style={INPUT} value={d.via} onChange={set("via")} /></Field>
-        <Field label="ETD at POL"><input style={INPUT} type="date" value={d.etd || ""} onChange={set("etd")} required /></Field>
-        <Field label="ETA at POD"><input style={INPUT} type="date" value={d.eta || ""} onChange={set("eta")} /></Field>
-        <Field label="Gate-in opens at POL"><input style={INPUT} type="datetime-local" value={d.gate_open} onChange={set("gate_open")} /></Field>
-        <Field label="Gate-in cut-off at POL"><input style={INPUT} type="datetime-local" value={d.gate_cutoff} onChange={set("gate_cutoff")} /></Field>
-        <Field label="Document cut-off"><input style={INPUT} type="datetime-local" value={d.doc_cutoff} onChange={set("doc_cutoff")} /></Field>
-        <Field label="DG acceptance"><select style={INPUT} value={d.dg} onChange={set("dg")}>{DG.map((x) => <option key={x}>{x}</option>)}</select></Field>
-        <Field label="Space"><select style={INPUT} value={d.space} onChange={set("space")}>{SPACE.map((x) => <option key={x}>{x}</option>)}</select></Field>
-        <Field label="DG notes"><input style={INPUT} value={d.dg_notes} onChange={set("dg_notes")} /></Field>
-        <Field label="Slot rate (USD per tank)" hint="Seen by Genesis only - never by customers"><input style={INPUT} value={d.slot_rate || ""} onChange={set("slot_rate")} placeholder="USD 1850 / 20ft" /></Field>
-        <Field label="DG surcharge (USD)"><input style={INPUT} value={d.dg_surcharge || ""} onChange={set("dg_surcharge")} /></Field>
-        <Field label="Remarks" span><input style={INPUT} value={d.notes} onChange={set("notes")} placeholder="Rotation, terms, anything customers should know" /></Field>
+    <div style={{ ...CARD, background: "#faf9f5", borderColor: "#F09128" }}>
+      {err && <div style={{ color: "#C53030", fontSize: 12, marginBottom: 8 }}>{err}</div>}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 10 }}>
+        {fields.map(([k, label, type, span]) => (
+          <F key={k} label={label} span={span}>
+            {type === "status" ? <select style={INPUT} value={d[k]} onChange={(e) => setD({ ...d, [k]: e.target.value })}>{Object.entries(SAILING_STATUS).map(([s, v]) => <option key={s} value={s}>{v.label}</option>)}</select>
+              : type === "area" ? <textarea style={{ ...INPUT, fontFamily: "inherit", minHeight: 48 }} value={d[k]} onChange={(e) => setD({ ...d, [k]: e.target.value })} />
+              : <input style={INPUT} type={type === "date" ? "date" : "text"} inputMode={type === "number" ? "decimal" : undefined} value={d[k]} onChange={(e) => setD({ ...d, [k]: e.target.value })} />}
+          </F>
+        ))}
       </div>
-      <datalist id="ports">{ports.map((p) => <option key={p} value={p} />)}</datalist>
-      <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-        <button style={PRIMARY} disabled={busy}>{busy ? "Saving…" : "Save sailing"}</button>
-        <button type="button" style={BTN} onClick={onClose}>Cancel</button>
-        {value.id && <button type="button" style={{ ...DANGER, marginLeft: "auto" }} onClick={del}>Remove</button>}
+      <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
+        <button onClick={onCancel} style={{ ...BTN(false), flex: 1 }}>Cancel</button>
+        {value.id && onDelete && <button onClick={() => window.confirm("Delete this row?") && onDelete(value.id)} style={{ ...BTN(false, "#C53030"), flex: 1 }}>Delete</button>}
+        <button onClick={save} disabled={busy} style={{ ...BTN(true, "#2E7D5B"), flex: 2 }}>{busy ? "Saving…" : "Save"}</button>
       </div>
-    </form>
+    </div>
   );
 }
 
-export default function SailingsView({ account }) {
-  const [data, setData] = useState(null); const [err, setErr] = useState(null); const portMaster = usePorts();
-  const [pol, setPol] = useState(""); const [pod, setPod] = useState(""); const [edit, setEdit] = useState(null); const [msg, setMsg] = useState(null); const [upload, setUpload] = useState(false);
-  const load = useCallback(async () => { try { setData(await api("/api/sailings")); setErr(null); } catch (e) { setErr(e.message); } }, []);
-  useEffect(() => { load(); }, [load]);
-  const rows = (data && data.sailings) || [];
-  const canEdit = !!(data && data.canEdit);
-  const ports = useMemo(() => Array.from(new Set(rows.flatMap((r) => [r.pol, r.pod]).filter(Boolean))).sort(), [rows]);
-  const pols = useMemo(() => Array.from(new Set(rows.map((r) => r.pol).filter(Boolean))).sort(), [rows]);
-  const pods = useMemo(() => Array.from(new Set(rows.filter((r) => !pol || r.pol === pol).map((r) => r.pod).filter(Boolean))).sort(), [rows, pol]);
-  const list = rows.filter((r) => (!pol || r.pol === pol) && (!pod || r.pod === pod));
-  const csv = () => downloadCsv(`sailing_schedule_${new Date().toISOString().slice(0, 10)}.csv`, ["POL", "POD", "Via", "Vessel", "Voyage", "Operator", "ETD", "ETA", "Gate-in opens", "Gate-in cut-off", "Doc cut-off", "DG", "Space", "Remarks"],
-    list.map((r) => [r.pol, r.pod, r.via, r.vessel, r.voyage, r.operator, r.etd, r.eta || r.eta_text, fmtDT(r.gate_open), fmtDT(r.gate_cutoff), fmtDT(r.doc_cutoff), r.dg, r.space, r.notes]));
+// Sailings (Alex, 14 Oct): "tracking update and slot rate update from the
+// Outlook". Two tables kept in Supabase (migration 071). The app cannot
+// read the mailbox: Claude refreshes both from Outlook on request and the
+// team edits rows here in between. Tracking rows are per job / booking
+// leg; slot rates are per VOA quote.
+export default function SailingsView({ tanks, onOpenLifecycle }) {
+  const [section, setSection] = useState("tracking");
+  const [sailings, setSailings] = useState([]);
+  const [rates, setRates] = useState([]);
+  const [error, setError] = useState(null);
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
+  const [handler, setHandler] = useState("");
+  const [hideClosed, setHideClosed] = useState(true);
+  const [editing, setEditing] = useState(null);
+  const [editingRate, setEditingRate] = useState(null);
+
+  const load = async () => {
+    try { const [s, r] = await Promise.all([fetchSailings(), fetchSlotRates()]); setSailings(s); setRates(r); setError(null); }
+    catch (e) { setError(/sailings|slot_rates|schema cache/i.test(e.message || "") ? "Run Inventory migration 071 (sailings + slot_rates)." : (e.message || String(e))); }
+  };
+  useEffect(() => { load(); }, []);
+
+  const handlers = useMemo(() => [...new Set(sailings.map((s) => s.handler).filter(Boolean))].sort(), [sailings]);
+  const rows = useMemo(() => {
+    const q = search.trim().toUpperCase();
+    return sailings.filter((s) => (!status || s.status === status) && (!handler || s.handler === handler) && (!hideClosed || !["CLOSED", "CANCELLED"].includes(s.status))
+      && (!q || Object.values(s).some((v) => typeof v === "string" && v.toUpperCase().includes(q))));
+  }, [sailings, search, status, handler, hideClosed]);
+  const kpi = {
+    open: sailings.filter((s) => !["ARRIVED", "CLOSED", "CANCELLED"].includes(s.status)).length,
+    thisWeek: sailings.filter((s) => s.etd && daysTo(s.etd) >= 0 && daysTo(s.etd) <= 7 && !["SAILED", "ARRIVED", "CLOSED", "CANCELLED"].includes(s.status)).length,
+    trouble: sailings.filter((s) => ["DELAYED", "ROLLED"].includes(s.status)).length,
+    pending: sailings.filter((s) => s.status === "BOOKING_PENDING").length,
+    tanks: sailings.filter((s) => !["ARRIVED", "CLOSED", "CANCELLED"].includes(s.status)).reduce((a, s) => a + (Number(s.tank_count) || 0), 0),
+    lastUpdate: sailings.reduce((a, s) => (s.last_update && s.last_update > a ? s.last_update : a), ""),
+  };
+  const rateRows = useMemo(() => { const q = search.trim().toUpperCase(); return rates.filter((r) => !q || Object.values(r).some((v) => typeof v === "string" && v.toUpperCase().includes(q))); }, [rates, search]);
+  const tankStatus = (numbers) => {
+    if (!numbers) return null;
+    const list = numbers.split(/[\s,;]+/).filter(Boolean);
+    const found = list.map((n) => tanks.find((t) => t.tankNumber === n)).filter(Boolean);
+    if (!found.length) return null;
+    const m = new Map(); found.forEach((t) => m.set(t.status, (m.get(t.status) || 0) + 1));
+    return [...m.entries()].map(([s, n]) => `${n} ${s}`).join(" · ");
+  };
+
+  const exportExcel = () => {
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sailings.map((s) => { const o = {}; SAILING_FIELDS.forEach(([k, l]) => { o[l] = k === "status" ? (SAILING_STATUS[s[k]]?.label || s[k]) : (s[k] ?? ""); }); return o; })), "Tracking");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rates.map((r) => { const o = {}; RATE_FIELDS.forEach(([k, l]) => { o[l] = r[k] ?? ""; }); return o; })), "Slot rates");
+    saveWorkbook(wb, `Sailings-${today()}.xlsx`);
+  };
+  const saveSailing = async (row) => { await upsertSailing(row); setEditing(null); await load(); };
+  const saveRate = async (row) => { await upsertSlotRate(row); setEditingRate(null); await load(); };
+  const tab = (k, label, n) => <button key={k} onClick={() => { setSection(k); setSearch(""); }} style={{ ...BTN(section === k), flex: 1 }}>{label}{n !== undefined ? ` (${n})` : ""}</button>;
+  const Kpi = ({ label, value, color, sub }) => <div style={{ flex: "1 1 130px", background: "#fff", border: "1px solid #e0ddd3", borderTop: `4px solid ${color}`, borderRadius: 8, padding: "10px 12px" }}><div style={{ fontSize: 22, fontWeight: 800 }}>{value}</div><div style={{ fontSize: 12, color: "#666", fontWeight: 600 }}>{label}</div>{sub && <div style={{ fontSize: 11, color: "#999" }}>{sub}</div>}</div>;
 
   return (
     <div>
-      <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10, flexWrap: "wrap" }}>
-        <select style={{ ...INPUT, maxWidth: 220 }} value={pol} onChange={(e) => { setPol(e.target.value); setPod(""); }}><option value="">Any port of loading</option>{pols.map((p) => <option key={p}>{p}</option>)}</select>
-        <select style={{ ...INPUT, maxWidth: 220 }} value={pod} onChange={(e) => setPod(e.target.value)}><option value="">Any port of discharge</option>{pods.map((p) => <option key={p}>{p}</option>)}</select>
-        <div style={{ fontSize: 12, color: MUTED }}>{list.length} sailing{list.length === 1 ? "" : "s"} · next 14 days and beyond</div>
-        <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-          <button style={BTN} onClick={csv} disabled={!list.length}>Download CSV</button>
-          {canEdit && !edit && !upload && <button style={BTN} onClick={() => setUpload(true)}>Upload Excel</button>}
-          {canEdit && !edit && !upload && <button style={PRIMARY} onClick={() => setEdit({})}>+ Add sailing</button>}
-        </div>
+      <div style={{ background: "#DCEAF5", borderRadius: 6, padding: 10, marginBottom: 10, fontWeight: 700, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+        <span>Sailings — tracking & slot rates <span style={{ fontWeight: 400, fontSize: 12, color: "#666" }}>{kpi.lastUpdate ? `· mailbox read up to ${kpi.lastUpdate}` : ""}</span></span>
+        <span style={{ display: "flex", gap: 6 }}>
+          <button onClick={exportExcel} style={BTN(false, "#2E7D5B")}>📊 Excel</button>
+          <button onClick={() => section === "tracking" ? setEditing({ status: "BOOKING_PENDING", last_update: today() }) : setEditingRate({ quoted_on: today() })} style={BTN(true, "#F09128")}>+ Add</button>
+        </span>
       </div>
-      <Msg text={msg} ok onClose={() => setMsg(null)} />
-      {err && <Msg text={err} />}
-      {upload && <SailingsUpload onDone={async (n) => { setMsg(`${n} sailing${n === 1 ? "" : "s"} saved - customers can see them now.`); await load(); }} onClose={() => setUpload(false)} />}
-      {edit && <Editor value={edit} ports={ports} portMaster={portMaster} onSaved={async () => { setEdit(null); setMsg("Sailing saved - customers can see it now."); await load(); }} onClose={() => setEdit(null)} />}
-      {!data && !err && <div style={{ color: MUTED }}>Loading schedule…</div>}
-      {data && !list.length && <div style={CARD}><Empty text={canEdit ? "No sailings yet. Add a vessel option with + Add sailing, or upload many at once with Upload Excel (download the template first)." : "No sailings published for this route at the moment."} /></div>}
-      {data && list.length > 0 && (
-        <div style={{ ...CARD, padding: 0, overflowX: "auto" }}>
-          <table style={{ minWidth: 1100 }}>
-            <thead><tr><th>POL</th><th>POD</th><th className="hide-sm">Via</th><th>Vessel / voyage</th><th className="hide-sm">Operator</th><th>ETD</th><th>ETA</th><th>Gate-in opens</th><th>Gate-in cut-off</th><th className="hide-sm">Doc cut-off</th><th>DG</th><th>Space</th><th className="hide-sm">Remarks</th>{canEdit && <th />}</tr></thead>
-            <tbody>{list.map((r) => {
-              const dl = daysTo(r.etd); const past = dl != null && dl < 0; const cutSoon = r.gate_cutoff && (new Date(r.gate_cutoff) - Date.now()) < 3 * 86400000 && !past;
-              return (
-                <tr key={r.id} className={r.mine ? "row" : ""} onClick={() => r.mine && canEdit && setEdit(r)} style={{ color: past ? "#aaa" : undefined }}>
-                  <td className="wrap" style={{ fontWeight: 700 }}>{r.pol}</td><td className="wrap" style={{ fontWeight: 700 }}>{r.pod}</td><td className="hide-sm wrap">{r.via || "—"}</td>
-                  <td className="wrap">{r.vessel}{r.voyage ? <span style={{ color: MUTED }}> · {r.voyage}</span> : ""}{r.mine && <div style={{ fontSize: 10, color: ORANGE, fontWeight: 700 }}>ENTERED BY YOUR COMPANY{r.published ? "" : " · NOT PUBLISHED"}</div>}</td>
-                  <td className="hide-sm">{r.operator || "—"}</td>
-                  <td>{fmtD(r.etd)}{dl != null && dl >= 0 && dl <= 7 ? <div style={{ fontSize: 10, color: AMBER, fontWeight: 700 }}>in {dl} day{dl === 1 ? "" : "s"}</div> : null}</td>
-                  <td>{r.eta ? fmtD(r.eta) : r.eta_text || "—"}</td>
-                  <td>{fmtDT(r.gate_open)}</td>
-                  <td style={{ color: cutSoon ? RED : undefined, fontWeight: cutSoon ? 700 : 400 }}>{fmtDT(r.gate_cutoff)}</td>
-                  <td className="hide-sm">{fmtDT(r.doc_cutoff)}</td>
-                  <td><Pill text={r.dg || "Not stated"} color={r.dg === "Accepted" ? GREEN : r.dg === "Not accepted" ? RED : r.dg === "Restricted" ? AMBER : MUTED} />{r.mine && r.slot_rate ? <div style={{ fontSize: 11, color: MUTED }}>slot {r.slot_rate}</div> : null}</td>
-                  <td>{r.space || "—"}</td>
-                  <td className="hide-sm wrap" style={{ maxWidth: 240, fontSize: 12, color: "#555" }}>{[r.dg_notes, r.notes].filter(Boolean).join(" · ") || "—"}</td>
-                  {canEdit && <td>{r.mine ? <button style={{ ...BTN, padding: "4px 8px", fontSize: 11 }} onClick={(e) => { e.stopPropagation(); setEdit(r); }}>Edit</button> : null}</td>}
-                </tr>);
-            })}</tbody>
-          </table>
-        </div>
+      <p style={{ fontSize: 13, color: "#666", marginTop: 0 }}>Built from the Outlook mailbox (vessel schedules, pre-alerts, booking confirmations, VOA rate mails). Ask Claude to "check the outlook for sailings" to refresh; edit any row here in between. Rows carry the mail subject they came from.</p>
+      {error && <div style={{ background: "#FBEAE7", border: "1px solid #C53030", borderRadius: 4, padding: 8, color: "#C53030", fontSize: 12, marginBottom: 10 }}>{error}</div>}
+      <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>{tab("tracking", "Tracking", sailings.length)}{tab("rates", "Slot rates", rates.length)}</div>
+
+      {section === "tracking" && (
+        <>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
+            <Kpi label="Open shipments" value={kpi.open} color="#231E1E" sub={`${kpi.tanks} tanks`} />
+            <Kpi label="Sailing within 7 days" value={kpi.thisWeek} color="#0F766E" />
+            <Kpi label="Delayed / rolled" value={kpi.trouble} color="#C53030" />
+            <Kpi label="Booking pending" value={kpi.pending} color="#C9862A" />
+          </div>
+          <div style={{ display: "flex", gap: 8, marginBottom: 10, flexWrap: "wrap", alignItems: "center" }}>
+            <input style={{ ...INPUT, flex: 1, minWidth: 200 }} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search job, tank, vessel, customer, port…" />
+            <select style={{ ...INPUT, width: 170 }} value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option>{Object.entries(SAILING_STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
+            <select style={{ ...INPUT, width: 150 }} value={handler} onChange={(e) => setHandler(e.target.value)}><option value="">All handlers</option>{handlers.map((h) => <option key={h} value={h}>{h}</option>)}</select>
+            <label style={{ fontSize: 12, color: "#666", whiteSpace: "nowrap" }}><input type="checkbox" checked={hideClosed} onChange={(e) => setHideClosed(e.target.checked)} /> hide closed</label>
+          </div>
+          {editing && <EditForm fields={SAILING_FIELDS} value={editing} onSave={saveSailing} onCancel={() => setEditing(null)} onDelete={async (id) => { await deleteSailing(id); setEditing(null); await load(); }} />}
+          {rows.length === 0 ? <div style={{ color: "#999", padding: 20, textAlign: "center" }}>Nothing to show.</div> : (
+            <div style={{ overflowX: "auto", background: "#fff", border: "1px solid #e0ddd3", borderRadius: 8 }}>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead><tr><th style={TH}>Job · route</th><th style={TH}>Customer / product</th><th style={TH}>Tanks</th><th style={TH}>Vessel</th><th style={TH}>ETD / ATD</th><th style={TH}>ETA</th><th style={TH}>Status</th><th style={TH}>Handler</th><th style={TH}>Action / notes</th><th style={TH}></th></tr></thead>
+                <tbody>
+                  {rows.map((s) => { const dte = daysTo(s.etd); const ts = tankStatus(s.tank_numbers); return (
+                    <tr key={s.id} style={{ background: ["DELAYED", "ROLLED"].includes(s.status) ? "#FFF5F5" : "transparent" }}>
+                      <td style={TD}><b style={{ fontFamily: "monospace" }}>{s.job_number || <span style={{ color: "#C9862A" }}>no job no.</span>}</b><div style={{ fontSize: 12, color: "#666" }}>{s.pol || "?"} → {s.pod || "?"}{s.via ? ` via ${s.via}` : ""}</div></td>
+                      <td style={{ ...TD, fontSize: 12 }}>{s.customer || "—"}{s.product ? <div style={{ color: "#666" }}>{s.product}</div> : null}</td>
+                      <td style={{ ...TD, fontSize: 12 }}>{s.tank_count ?? "—"}{ts ? <div style={{ color: "#2B6CB0", fontSize: 11 }}>{ts}</div> : null}{s.tank_numbers && onOpenLifecycle ? <div style={{ fontSize: 10, color: "#999", maxWidth: 160, whiteSpace: "normal" }}>{s.tank_numbers.split(/[\s,;]+/).filter(Boolean).slice(0, 10).map((n) => <span key={n} onClick={() => onOpenLifecycle(n)} style={{ cursor: "pointer", marginRight: 4, fontFamily: "monospace" }}>{n}</span>)}</div> : null}</td>
+                      <td style={{ ...TD, fontSize: 12 }}>{s.vessel || "—"}{s.voyage ? ` / ${s.voyage}` : ""}{s.carrier ? <div style={{ color: "#666" }}>{s.carrier}</div> : null}</td>
+                      <td style={{ ...TD, whiteSpace: "nowrap" }}>{s.atd ? <span style={{ color: "#2E7D5B" }}>ATD {s.atd}</span> : s.etd ? <span>ETD {s.etd}{dte != null && dte >= 0 && dte <= 7 ? <span style={{ marginLeft: 4, fontSize: 10, color: "#0F766E", fontWeight: 700 }}>{dte === 0 ? "today" : `in ${dte} d`}</span> : null}</span> : "—"}</td>
+                      <td style={{ ...TD, whiteSpace: "nowrap" }}>{s.ata_pod ? <span style={{ color: "#2E7D5B" }}>ATA {s.ata_pod}</span> : s.eta_pod || "—"}</td>
+                      <td style={TD}><Pill s={s.status} /></td>
+                      <td style={{ ...TD, fontSize: 12 }}>{s.handler || "—"}<div style={{ color: "#999", fontSize: 10 }}>{s.last_update || ""}</div></td>
+                      <td style={{ ...TD, fontSize: 12, maxWidth: 320, whiteSpace: "normal" }}>{s.notes || ""}</td>
+                      <td style={TD}><button onClick={() => setEditing(s)} style={{ ...BTN(false), padding: "3px 8px", fontSize: 11 }}>Edit</button></td>
+                    </tr>
+                  ); })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
       )}
-      <div style={{ fontSize: 11, color: MUTED, marginTop: 8 }}>Times are shown in your local time zone. Cut-offs in red are within 3 days.</div>
+
+      {section === "rates" && (
+        <>
+          <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+            <input style={{ ...INPUT, flex: 1 }} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search carrier, port, vessel…" />
+          </div>
+          {editingRate && <EditForm fields={RATE_FIELDS} value={editingRate} onSave={saveRate} onCancel={() => setEditingRate(null)} onDelete={async (id) => { await deleteSlotRate(id); setEditingRate(null); await load(); }} />}
+          {rateRows.length === 0 ? <div style={{ color: "#999", padding: 20, textAlign: "center" }}>No slot rates yet.</div> : (
+            <div style={{ overflowX: "auto", background: "#fff", border: "1px solid #e0ddd3", borderRadius: 8 }}>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead><tr><th style={TH}>Lane</th><th style={TH}>Carrier / VOA</th><th style={{ ...TH, textAlign: "right" }}>USD / 20'</th><th style={TH}>Basis</th><th style={TH}>Service / vessel</th><th style={TH}>Surcharges</th><th style={TH}>Free days · demurrage</th><th style={TH}>Validity</th><th style={TH}>Quoted</th><th style={TH}></th></tr></thead>
+                <tbody>
+                  {rateRows.map((r) => { const exp = r.valid_until && r.valid_until < today(); return (
+                    <tr key={r.id} style={{ opacity: exp ? 0.6 : 1 }}>
+                      <td style={TD}><b>{r.pol || "?"} → {r.pod || "?"}</b>{r.via ? <div style={{ fontSize: 11, color: "#666" }}>via {r.via}</div> : null}</td>
+                      <td style={{ ...TD, fontSize: 12 }}>{r.carrier}</td>
+                      <td style={{ ...TD, textAlign: "right", fontWeight: 700, whiteSpace: "nowrap" }}>{r.rate_usd_per_20 != null ? `$${Number(r.rate_usd_per_20).toLocaleString()}` : "—"}</td>
+                      <td style={{ ...TD, fontSize: 12, maxWidth: 200, whiteSpace: "normal" }}>{r.rate_basis || ""}</td>
+                      <td style={{ ...TD, fontSize: 12, maxWidth: 220, whiteSpace: "normal" }}>{r.service || ""}{r.transit_days ? <div style={{ color: "#666" }}>{r.transit_days} days</div> : null}</td>
+                      <td style={{ ...TD, fontSize: 12, maxWidth: 260, whiteSpace: "normal" }}>{r.surcharges || ""}{r.dg_surcharge ? <div style={{ color: "#C53030" }}>DG: {r.dg_surcharge}</div> : null}</td>
+                      <td style={{ ...TD, fontSize: 12 }}>{r.free_days_pol != null || r.free_days_pod != null ? `${r.free_days_pol ?? "—"} / ${r.free_days_pod ?? "—"}` : ""}{r.demurrage_rate ? <div style={{ color: "#666" }}>{r.demurrage_rate}</div> : null}</td>
+                      <td style={{ ...TD, fontSize: 12, whiteSpace: "nowrap", color: exp ? "#C53030" : "#444" }}>{r.valid_from || ""}{r.valid_until ? ` → ${r.valid_until}` : ""}{exp ? " (expired)" : ""}</td>
+                      <td style={{ ...TD, fontSize: 12 }}>{r.quoted_on || ""}<div style={{ color: "#999", fontSize: 10 }}>{r.quoted_by || ""}</div></td>
+                      <td style={TD}><button onClick={() => setEditingRate(r)} style={{ ...BTN(false), padding: "3px 8px", fontSize: 11 }}>Edit</button></td>
+                    </tr>
+                  ); })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 // Create / edit a customer, shipper, vendor or agent (Inventory 113). Duplicate check while typing; documents after the
 // record exists; approval buttons for Management / Accounts. Used from the register and as a pop-up from the quote form.
 import { useEffect, useMemo, useState } from "react";
-import { ROLES, VENDOR_CATEGORIES, DOC_TYPES, STATUS, createParty, updateParty, renameParty, decideParty, fetchDocuments, uploadDocument, documentUrl, deleteDocument, lookAlikes } from "../lib/partiesApi.js";
+import { ROLES, VENDOR_CATEGORIES, DOC_TYPES, STATUS, createParty, updateParty, renameParty, decideParty, fetchDocuments, uploadDocument, documentUrl, deleteDocument, lookAlikes, fetchSurveyCustomerNames } from "../lib/partiesApi.js";
 import { INPUT, BTN, PRIMARY, DANGER, Field, Pill, Msg } from "../../hr/components/ui.jsx";
 
 const MUTED = "#8a8578";
@@ -14,6 +14,8 @@ export default function PartyForm({ party, preset, parties = [], canApprove = fa
   const [busy, setBusy] = useState(false); const [msg, setMsg] = useState(null); const [saved, setSaved] = useState(editing ? party : null);
   const [docs, setDocs] = useState([]); const [docType, setDocType] = useState("TRADE_LICENCE"); const [docTitle, setDocTitle] = useState(""); const [docExpiry, setDocExpiry] = useState(""); const [docBusy, setDocBusy] = useState(false);
   const [reason, setReason] = useState(""); const [rename, setRename] = useState("");
+  // pre-loading survey + release order flow (Inventory 123): the flag lives on the customer row; loaded from survey_customers()
+  useEffect(() => { if (editing && party.customerId) fetchSurveyCustomerNames().then((names) => setF((x) => ({ ...x, surveyRequired: (names || []).includes(String(party.name || "").toUpperCase()) }))).catch(() => {}); }, [editing, party && party.customerId]); // eslint-disable-line react-hooks/exhaustive-deps
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const toggle = (r) => setF({ ...f, roles: f.roles.includes(r) ? f.roles.filter((x) => x !== r) : [...f.roles, r] });
   const alikes = useMemo(() => (editing ? [] : lookAlikes(f.name, parties)), [f.name, parties, editing]);
@@ -63,13 +65,13 @@ export default function PartyForm({ party, preset, parties = [], canApprove = fa
   const isVendor = f.roles.includes("VENDOR") || f.roles.includes("AGENT");
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 1000, display: "flex", alignItems: "flex-start", justifyContent: "center", padding: 16, overflowY: "auto" }} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 1000, display: "flex", alignItems: "flex-start", justifyContent: "center", padding: 16, overflowY: "auto" }} >
       <form onSubmit={save} style={{ background: "#fff", borderRadius: 10, width: "100%", maxWidth: 860, padding: 18, boxShadow: "0 12px 40px rgba(0,0,0,0.25)" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10, flexWrap: "wrap" }}>
           <div style={{ fontSize: 17, fontWeight: 800 }}>{editing ? current.name : "New customer / vendor"}</div>
           {st && <Pill text={st[0]} color={st[1]} />}
           {current && current.createdBy && <span style={{ fontSize: 11, color: MUTED }}>created by {current.createdBy}{current.approvedBy ? ` · approved by ${current.approvedBy}` : ""}</span>}
-          <button type="button" onClick={onClose} style={{ ...BTN, marginLeft: "auto" }}>Close</button>
+          <button type="button" onClick={() => { if (!editing && !saved && Object.keys(EMPTY).some((k) => k !== "roles" && String(f[k] || "").trim() !== "") && !window.confirm("Close without saving? What you typed will be lost.")) return; onClose(); }} style={{ ...BTN, marginLeft: "auto" }}>Close</button>
         </div>
         <Msg text={msg} onClose={() => setMsg(null)} />
         {current && current.status === "REJECTED" && current.rejectReason && <div style={{ fontSize: 12, color: "#C53030", marginBottom: 8 }}>Rejected: {current.rejectReason}</div>}
@@ -103,6 +105,14 @@ export default function PartyForm({ party, preset, parties = [], canApprove = fa
           <Field label="Trade licence no."><input style={INPUT} value={f.licenceNo} onChange={set("licenceNo")} /></Field>
           <Field label="Licence expiry"><input style={INPUT} type="date" value={f.licenceExpiry ? String(f.licenceExpiry).slice(0, 10) : ""} onChange={set("licenceExpiry")} /></Field>
           <Field label="Payment terms"><input style={INPUT} value={f.paymentTerms} onChange={set("paymentTerms")} placeholder="e.g. 30 days" /></Field>
+          {editing && party.customerId && f.roles.includes("CUSTOMER") && (
+            <Field label="Pre-loading survey" span>
+              <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, cursor: "pointer" }}>
+                <input type="checkbox" checked={!!f.surveyRequired} onChange={(e) => setF({ ...f, surveyRequired: e.target.checked })} style={{ marginTop: 3 }} />
+                <span>This customer surveys the allocated tanks and issues a release / collection order before collection (India / Lubrizol flow). Tanks on their jobs cannot go Depot Out until approved on survey and released.</span>
+              </label>
+            </Field>
+          )}
           <Field label="Contact person"><input style={INPUT} value={f.contactName} onChange={set("contactName")} /></Field>
           <Field label="Phone"><input style={INPUT} value={f.phone} onChange={set("phone")} /></Field>
           <Field label="E-mail"><input style={INPUT} value={f.email} onChange={set("email")} /></Field>

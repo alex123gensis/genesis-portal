@@ -264,7 +264,7 @@ function Drawer({ title, children, onClose }) {
     return () => document.removeEventListener("keydown", k);
   }, [onClose]);
   return (
-    <div onClick={(e) => { if (e.target === e.currentTarget) onClose(); }} style={{ position: "fixed", inset: 0, background: "rgba(20,20,20,.45)", display: "flex", justifyContent: "flex-end", zIndex: 50 }}>
+    <div style={{ position: "fixed", inset: 0, background: "rgba(20,20,20,.45)", display: "flex", justifyContent: "flex-end", zIndex: 50 }}>
       <div style={{ background: "#f7f6f2", width: "min(560px, 100%)", height: "100%", overflow: "auto", padding: 18, boxSizing: "border-box" }}>
         <div style={{ fontWeight: 700, fontSize: 17, color: INK, marginBottom: 12 }}>{title}</div>
         {children}

@@ -204,7 +204,7 @@ export default function JobAllocateModal({ tanks, onClose, onAllocated, portName
   const destinationLabel = jobType === "repo" ? (job.repoDestination.trim() || "Repo") : (jn || "Job");
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 60, display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }} onClick={onClose}>
+    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 60, display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }}>
       <div style={{ background: "#fff", borderRadius: 8, width: "min(560px, 100%)", maxHeight: "94vh", overflowY: "auto", padding: 18 }} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
           <div style={{ fontWeight: 700, fontSize: 15, color: "#231E1E" }}>{cfg.title}</div>

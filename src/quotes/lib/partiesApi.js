@@ -9,6 +9,7 @@ export const DOC_TYPES = [["TRADE_LICENCE", "Trade licence"], ["TRN_CERTIFICATE"
 export const STATUS = { PENDING: ["Waiting for approval", "#B7791F"], APPROVED: ["Approved", "#2E7D5B"], REJECTED: ["Rejected", "#C53030"] };
 const BUCKET = "party-documents";
 
+export async function fetchSurveyCustomerNames() { const r = await supabase.rpc("survey_customers"); return r.data || []; }
 export async function fetchParties() { return (await supabase.rpc("parties")).data || []; }
 export async function partiesAttention() { try { return (await supabase.rpc("parties_attention")).data || { pending: 0, licences: 0, canApprove: false }; } catch { return { pending: 0, licences: 0, canApprove: false }; } }
 export async function createParty(form) { return die(await supabase.rpc("party_create", { p: form })); }
@@ -20,7 +21,7 @@ const COLS = { shortName: "short_name", category: "category", address: "address"
 export async function updateParty(party, form) {
   const patch = {}; Object.entries(COLS).forEach(([k, col]) => { if (form[k] !== undefined) patch[col] = form[k] === "" ? null : form[k]; });
   patch.updated_at = new Date().toISOString();
-  if (party.customerId) die(await supabase.from("customers").update(patch).eq("id", party.customerId));
+  if (party.customerId) die(await supabase.from("customers").update({ ...patch, ...(form.surveyRequired !== undefined ? { survey_required: !!form.surveyRequired } : {}) }).eq("id", party.customerId));
   if (party.vendorId) { const vp = { ...patch }; if (party.roles.includes("AGENT")) vp.category = "AGENT"; die(await supabase.from("vendors").update(vp).eq("id", party.vendorId)); }
 }
 export async function renameParty(party, name) {

@@ -43,6 +43,8 @@ export default function QuoteForm({ quote, customers, vendors, products, portCod
   const [saveState, setSaveState] = useState("idle"); // idle | pending | error
   const [saveError, setSaveError] = useState(null);
   const [showQuotation, setShowQuotation] = useState(false);
+  // Currency the quotation / lease agreement is printed in ("" = the quote's sell currency). A print-time choice: the quote itself keeps its sell currency and USD figures.
+  const [docCurChoice, setDocCurChoice] = useState("");
 
   const isConfirmed = quote.status === "CONFIRMED";
   // Region scope (Quotes 042): a quote outside the user's countries / accounts is read-only here.
@@ -157,6 +159,20 @@ export default function QuoteForm({ quote, customers, vendors, products, portCod
   // Currency: each line has its own; the sell block has one per quote. All
   // totals shown are USD at the quote's rate (AED per 1 USD).
   const sellCur = sellCurrency(quote);
+  const docCur = docCurChoice || sellCur;
+  const docQuote = docCur === sellCur ? quote : { ...quote, docCurrency: docCur };
+  const docCurrencyPicker = (
+    <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, marginTop: -6, flexWrap: "wrap" }}>
+      <span style={{ fontSize: 12, color: "#555", fontWeight: 700 }}>Print the document in</span>
+      <select style={{ ...INPUT_STYLE, width: 150, fontSize: 12 }} value={docCurChoice} onChange={(e) => setDocCurChoice(e.target.value)}>
+        <option value="">{sellCur} (quote currency)</option>
+        {["USD", "AED", "EUR", "INR", "OMR", "CNY"].filter((c) => c !== sellCur).map((c) => <option key={c} value={c}>{c}</option>)}
+      </select>
+      <span style={{ fontSize: 11, color: "#999" }}>
+        {docCur === sellCur ? "Figures print as entered on the quote." : `1 USD = ${fxRateFor(quote, docCur)} ${docCur} - the rate on this quote (Details tab). The quote itself stays in ${sellCur}.`}
+      </span>
+    </div>
+  );
   const sym = currencySymbol(sellCur);
   const fx = fxRate(quote);
   const anyAed = sellCur !== "USD" || [...COST_SECTION_ORDER.flatMap((k) => quote.costs[k] || []), ...(quote.leaseItems || [])].some((it) => it.currency && it.currency !== "USD");
@@ -212,8 +228,8 @@ export default function QuoteForm({ quote, customers, vendors, products, portCod
         </div>
       </div>
       <div style={{ fontSize: 11, color: "#666", marginTop: 6 }}>
-        Each line below has its own currency; the sell side (base sell, lease rates, on/off-hire, demurrage) is entered in the sell currency. Totals and margin are always in USD at this quote's rates{anyAed ? "" : " (all lines are USD)"}.
-        {sellCur !== "USD" && ` The customer quotation prints in ${sellCur}.`}
+        Each line below has its own currency; the sell side (base sell, lease rates, on/off-hire) is entered in the sell currency; demurrage / detention rates are always USD. Totals and margin are always in USD at this quote's rates{anyAed ? "" : " (all lines are USD)"}.
+        {sellCur !== "USD" && ` The customer quotation prints in ${sellCur}; demurrage stays USD.`}
       </div>
     </div>
   );
@@ -607,11 +623,12 @@ export default function QuoteForm({ quote, customers, vendors, products, portCod
                 style={{ flex: 1, padding: 12, border: "none", borderRadius: 4, background: "#F09128", color: "#fff", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>
                 📄 Preview / PDF
               </button>
-              <button onClick={async () => { await flush(); try { await downloadLeaseAgreementDocx(quote); } catch (e) { alert("Word export failed: " + (e.message || e)); } }}
+              <button onClick={async () => { await flush(); try { await downloadLeaseAgreementDocx(docQuote); } catch (e) { alert("Word export failed: " + (e.message || e)); } }}
                 style={{ flex: 1, padding: 12, border: "1px solid #2B6CB0", borderRadius: 4, background: "#fff", color: "#2B6CB0", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>
                 📝 Download Word (.docx)
               </button>
             </div>
+            {docCurrencyPicker}
             <div style={{ fontSize: 11, color: "#999", marginBottom: 12, marginTop: -8 }}>
               The Lease Agreement (your 11 Sep draft) built from this quote: rental rate, on/off-hire and every per-tank charge line come from the Rental tab, tank type / capacity / product from Details. Use Word for wording the form doesn't cover.
             </div>
@@ -675,11 +692,12 @@ export default function QuoteForm({ quote, customers, vendors, products, portCod
                 style={{ flex: 1, padding: 12, border: "none", borderRadius: 4, background: "#F09128", color: "#fff", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>
                 📄 Preview / PDF
               </button>
-              <button onClick={async () => { await flush(); try { await downloadQuotationDocx(quote, podRebates); } catch (e) { alert("Word export failed: " + (e.message || e)); } }}
+              <button onClick={async () => { await flush(); try { await downloadQuotationDocx(docQuote, podRebates); } catch (e) { alert("Word export failed: " + (e.message || e)); } }}
                 style={{ flex: 1, padding: 12, border: "1px solid #2B6CB0", borderRadius: 4, background: "#fff", color: "#2B6CB0", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>
                 📝 Download Word (.docx)
               </button>
             </div>
+            {docCurrencyPicker}
             <div style={{ fontSize: 11, color: "#999", marginBottom: 12, marginTop: -8 }}>
               Both are built from this quote. Use Word when the customer needs wording the form doesn't cover — edit there and send that copy.
             </div>
@@ -729,9 +747,9 @@ export default function QuoteForm({ quote, customers, vendors, products, portCod
 
         {showQuotation && (
           <ReportPreview
-            title={isLease(quote) ? `Lease Agreement — ${quote.customer || quote.quoteNumber || "Draft"}` : `Quotation — ${quote.quoteNumber || "Draft"}`}
+            title={(isLease(quote) ? `Lease Agreement — ${quote.customer || quote.quoteNumber || "Draft"}` : `Quotation — ${quote.quoteNumber || "Draft"}`) + (docCur !== sellCur ? ` (in ${docCur})` : "")}
             fileName={quoteFileName(quote, isLease(quote) ? "Lease Agreement" : "Quotation")}
-            html={isLease(quote) ? buildLeaseAgreementHTML(quote) : buildQuotationHTML(quote, podRebates)}
+            html={isLease(quote) ? buildLeaseAgreementHTML(docQuote) : buildQuotationHTML(docQuote, podRebates)}
             onClose={() => setShowQuotation(false)}
           />
         )}
@@ -874,9 +892,9 @@ export default function QuoteForm({ quote, customers, vendors, products, portCod
             {currencyBox}
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
               <Field label="Free Time POL (days)"><input style={INPUT_STYLE} value={quote.freeTimePOL} onChange={(e) => set("freeTimePOL", e.target.value)} disabled={readOnly} /></Field>
-              <Field label={`Demurrage Rate POL (${sym.trim()}/day)`}><input style={INPUT_STYLE} value={quote.demurrageRatePOL} onChange={(e) => set("demurrageRatePOL", e.target.value)} disabled={readOnly} /></Field>
+              <Field label="Demurrage Rate POL (USD/day)"><input style={INPUT_STYLE} value={quote.demurrageRatePOL} onChange={(e) => set("demurrageRatePOL", e.target.value)} disabled={readOnly} /></Field>
               <Field label="Free Time POD (days)"><input style={INPUT_STYLE} value={quote.freeTimePOD} onChange={(e) => set("freeTimePOD", e.target.value)} disabled={readOnly} /></Field>
-              <Field label={`Demurrage Rate POD (${sym.trim()}/day)`}><input style={INPUT_STYLE} value={quote.demurrageRatePOD} onChange={(e) => set("demurrageRatePOD", e.target.value)} disabled={readOnly} /></Field>
+              <Field label="Demurrage Rate POD (USD/day)"><input style={INPUT_STYLE} value={quote.demurrageRatePOD} onChange={(e) => set("demurrageRatePOD", e.target.value)} disabled={readOnly} /></Field>
               <Field label="Transit Time (days)"><input style={INPUT_STYLE} value={quote.transitTime} onChange={(e) => set("transitTime", e.target.value)} disabled={readOnly} /></Field>
               <Field label={`Base Sell (${sellCur})`}><input style={INPUT_STYLE} value={quote.baseSell} onChange={(e) => set("baseSell", e.target.value)} disabled={readOnly} /></Field>
             </div>

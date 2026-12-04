@@ -4,6 +4,7 @@ import * as XLSX from "xlsx";
 import { fetchParties, partiesAttention, STATUS } from "../lib/partiesApi.js";
 import PartyForm from "./PartyForm.jsx";
 import { INPUT, BTN, PRIMARY, TH, TD, Card, Tile, Pill, Msg, Empty } from "../../hr/components/ui.jsx";
+import { saveWorkbook } from "../../lib/saveAs.js";
 
 const MUTED = "#8a8578";
 const ROLE_COLOR = { CUSTOMER: "#2E7D5B", SHIPPER: "#1f6fb2", VENDOR: "#6B5B95", AGENT: "#F09128" };
@@ -20,7 +21,7 @@ export default function PartiesView({ onChanged, openNew = null, onOpenNewDone }
     && (!s || [p.name, p.shortName, p.country, p.city, p.trn, p.contactName, p.email].some((v) => String(v || "").toUpperCase().includes(s)))); }, [rows, q, role, status]);
   const excel = () => {
     const ws = XLSX.utils.json_to_sheet(list.map((p) => ({ Name: p.name, "Short name": p.shortName, Roles: (p.roles || []).join(", "), Category: p.category, Status: p.status, Country: p.country, City: p.city, Address: p.address, "TRN / VAT": p.trn, "Licence no": p.licenceNo, "Licence expiry": p.licenceExpiry, Contact: p.contactName, Phone: p.phone, Email: p.email, "Payment terms": p.paymentTerms, Documents: p.docs, "Used on quotes / tanks": p.used, "Created by": p.createdBy, "Approved by": p.approvedBy })));
-    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Customers & Vendors"); XLSX.writeFile(wb, `genesis_customers_vendors_${today}.xlsx`);
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Customers & Vendors"); saveWorkbook(wb, `genesis_customers_vendors_${today}.xlsx`);
   };
   const saved = async () => { await load(); onChanged && onChanged(); };
   return (

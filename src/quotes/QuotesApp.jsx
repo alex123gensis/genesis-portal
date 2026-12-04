@@ -46,9 +46,6 @@ export const QUOTES_NAV_GROUPS = [
     { key: "q:profit", label: "Month-wise Profitability", icon: "$" },
     { key: "q:sailings", label: "Sailings & Rates", icon: "\u26F4" },
     { key: "q:compat", label: "Compatibility", icon: "\u2697" },
-    { key: "q:invoices", label: "Invoices", icon: "\uD83E\uDDFE" },
-    { key: "q:jobs", label: "Jobs", icon: "\u2691", flag: "jobs_module", title: "Preview until switched on" },
-    { key: "q:billing", label: "Invoicing", icon: "\u00A4", flag: "jobs_module", title: "Preview until switched on" },
     { key: "q:requests", label: "Booking Requests", icon: "\u2709", title: "Requests from customers and agents through the portal" },
     { key: "q:parties", label: "Customers & Vendors", icon: "\u2302", title: "The register every quote and cost sheet reads from; anyone adds, Management / Accounts approve" },
     { key: "q:lanes", label: "Lane Planner", icon: "\u21BB", managerOnly: true, title: "Managers: round-trip economics per lane" },
@@ -57,13 +54,29 @@ export const QUOTES_NAV_GROUPS = [
     { key: "q:master", label: "Data Master", icon: "\uD83D\uDD12", title: "Managers only" },
   ] },
 ];
+// Jobs is its own main section since 29 Nov (Alex: "move jobs from within quotes as a main tab in the dashboard").
+// The views still live in this component; the shell shows these groups when a q:jobs* / q:billing key is open.
+export const JOBS_NAV_GROUPS = [
+  { title: "Jobs", items: [
+    { key: "q:jobs", label: "All jobs", icon: "\u2691", flag: "jobs_module", jcount: "open", title: "Jobs created from confirmed quotes and SeaKnots jobs" },
+    { key: "q:jobs:ops", label: "Awaiting operational closing", icon: "\u25D4", flag: "jobs_module", jcount: "ops", title: "Completed jobs whose tanks are back - close when every tank is Empty Available" },
+    { key: "q:jobs:fin", label: "Awaiting financial closing", icon: "\u00A4", flag: "jobs_module", jcount: "fin", title: "Operationally closed - costs booked and invoices raised, then Accounts close" },
+    { key: "q:jobs:closed", label: "Closed jobs", icon: "\u2713", flag: "jobs_module" },
+  ] },
+  { title: "Money", items: [
+    { key: "q:billing", label: "Invoicing", icon: "\u00A4", flag: "jobs_module", title: "Genesis sales invoices per job" },
+    { key: "q:invoices", label: "Invoice control", icon: "\uD83E\uDDFE", title: "Every job must have its freight (and lease) invoices recorded or waived" },
+  ] },
+];
+export const isJobsKey = (k) => typeof k === "string" && (k.startsWith("q:jobs") || k === "q:billing" || k === "q:invoices");
+export const JOBS_PRESETS = { ops: "C:OPS", fin: "C:FIN", closed: "C:DONE" };
 export const isQuotesKey = (k) => typeof k === "string" && k.startsWith("q:");
 // "q:list:DRAFT" -> { view: "list", filter: "DRAFT" }
 export const parseQuotesKey = (k) => { const p = String(k || "").split(":"); return { view: p[1] || "dashboard", filter: p[2] || null }; };
 export const quotesTitle = (k) => {
   const { view, filter } = parseQuotesKey(k);
   if (view === "list") return filter ? `Quote List - ${filter.charAt(0) + filter.slice(1).toLowerCase()}` : "Quote List";
-  const it = QUOTES_NAV_GROUPS.flatMap((g) => g.items).find((i) => i.key === k);
+  const it = [...QUOTES_NAV_GROUPS, ...JOBS_NAV_GROUPS].flatMap((g) => g.items).find((i) => i.key === k);
   return it ? it.label : "Quotes";
 };
 export const quotesWide = (k) => { const { view } = parseQuotesKey(k); return view === "sailings" || view === "invoices" || view === "list" || view === "profit" || view === "jobs" || view === "billing" || view === "requests"; };
@@ -197,9 +210,9 @@ export default function QuotesApp({ user, profile, navKey, onNav, focusJob, onFo
       {!loading && !error && view === "sailings" && <SailingsView />}
       {!loading && !error && view === "invoices" && <InvoiceReportView quotes={quotes} podRebates={podRebates} onOpenQuote={(id) => setSelectedId(id)} />}
       {!loading && !error && view === "requests" && <BookingRequestsView quotes={quotes} onOpenQuote={async (id) => { await load(); setSelectedId(id); setView("list"); }} onChanged={load} />}
-      {!loading && !error && view === "lanes" && (isManager ? <LanePlannerView quotes={quotes} podRebates={podRebates} user={user} isManager={isManager} /> : <div style={{ color: "#C53030" }}>The Lane Planner is for managers.</div>)}
+      {!loading && !error && view === "lanes" && (isManager ? <LanePlannerView quotes={quotes} podRebates={podRebates} user={user} isManager={isManager} tanks={tanks} /> : <div style={{ color: "#C53030" }}>The Lane Planner is for managers.</div>)}
       {!loading && !error && view === "billing" && ((flags.jobs_module || isManager) ? <InvoicingView quotes={quotes} podRebates={podRebates} tanks={tanks} onOpenJob={openJobPage} /> : <div style={{ color: "#C53030" }}>Invoicing is not switched on yet.</div>)}
-      {!loading && !error && view === "jobs" && ((flags.jobs_module || isManager) ? <JobsView quotes={quotes} podRebates={podRebates} jobStats={jobStats} tanks={tanks} onOpenTank={onOpenTank} focusJobNumber={focusJobNumber} focusTab={focusTab} onFocusDone={() => setFocusJobNumber("")} user={user} isManager={isManager} flagOn={!!flags.jobs_module} onToggleFlag={async (on) => { try { await setFlag("jobs_module", on, user && user.email); onFlagsChanged && onFlagsChanged(await fetchFlags()); } catch (e) { alert(e.message); } }} onOpenQuote={(id) => setSelectedId(id)} /> : <div style={{ color: "#C53030" }}>Jobs are not switched on yet.</div>)}
+      {!loading && !error && view === "jobs" && ((flags.jobs_module || isManager) ? <JobsView quotes={quotes} podRebates={podRebates} jobStats={jobStats} tanks={tanks} onOpenTank={onOpenTank} preset={JOBS_PRESETS[listFilter] || ""} focusJobNumber={focusJobNumber} focusTab={focusTab} onFocusDone={() => setFocusJobNumber("")} user={user} isManager={isManager} flagOn={!!flags.jobs_module} onToggleFlag={async (on) => { try { await setFlag("jobs_module", on, user && user.email); onFlagsChanged && onFlagsChanged(await fetchFlags()); } catch (e) { alert(e.message); } }} onOpenQuote={(id) => setSelectedId(id)} /> : <div style={{ color: "#C53030" }}>Jobs are not switched on yet.</div>)}
       {!loading && !error && view === "compat" && <CompatibilityView quotes={quotes} initialProduct={compatProduct} onChanged={load} />}
       {!loading && !error && view === "profit" && (
         <>
