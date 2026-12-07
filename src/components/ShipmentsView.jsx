@@ -93,10 +93,12 @@ function Detail({ job, account, onBack }) {
   );
 }
 
-export default function ShipmentsView({ account }) {
+export default function ShipmentsView({ account, focusJob = null, onFocusDone }) {
   const [rows, setRows] = useState(null); const [err, setErr] = useState(null);
   const [q, setQ] = useState(""); const [scope, setScope] = useState("ACTIVE"); const [stageF, setStageF] = useState(null); const [open, setOpen] = useState(null);
   useEffect(() => { let on = true; api("/api/shipments").then((r) => on && setRows(r.shipments)).catch((e) => on && setErr(e.message)); return () => { on = false; }; }, []);
+  // opened from the dashboard (126): jump straight to that booking once the list is here
+  useEffect(() => { if (focusJob && rows) { const r = rows.find((x) => x.job_number === focusJob); if (r) setOpen(r); onFocusDone && onFocusDone(); } }, [focusJob, rows, onFocusDone]);
 
   const counts = useMemo(() => { const c = {}; (rows || []).forEach((r) => { c[r.stage] = (c[r.stage] || 0) + 1; }); return c; }, [rows]);
   const list = useMemo(() => {

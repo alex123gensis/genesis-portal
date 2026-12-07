@@ -3,6 +3,7 @@ import { auth, configured, configProblem } from "./portalAuth.js";
 import { api, previewToken, endPreview } from "./api.js";
 import { DARK, ORANGE, MUTED, CARD, INPUT, PRIMARY, BTN, Field, Msg } from "./ui.jsx";
 import ShipmentsView from "./components/ShipmentsView.jsx";
+import DashboardView from "./components/DashboardView.jsx";
 import SailingsView from "./components/SailingsView.jsx";
 import AccountView from "./components/AccountView.jsx";
 import BookingRequestsView from "./components/BookingRequestsView.jsx";
@@ -50,6 +51,7 @@ export default function App() {
   const [me, setMe] = useState(null);                   // { user, account } from /api/session
   const [meErr, setMeErr] = useState(null);
   const [tab, setTab] = useState(null);   // decided once the account kind is known
+  const [focusJob, setFocusJob] = useState(null);   // booking opened from the dashboard
 
   const preview = previewToken();
   useEffect(() => {
@@ -75,7 +77,7 @@ export default function App() {
   const account = me && me.account;
   const forced = me && me.user && me.user.must_change_password;
   const isAgent = !!(account && account.kind === "AGENT");
-  const view = tab || (isAgent ? "region" : "shipments");
+  const view = tab || (isAgent ? "region" : "dashboard");
 
   return (
     <div style={{ minHeight: "100vh" }}>
@@ -94,7 +96,9 @@ export default function App() {
           </div>
           {account && !forced && (
             <nav className="nav" style={{ width: "100%", display: "flex", gap: 2 }}>
+              {!isAgent && <button className={view === "dashboard" ? "on" : ""} onClick={() => setTab("dashboard")}>Dashboard</button>}
               {isAgent && <button className={view === "region" ? "on" : ""} onClick={() => setTab("region")}>Tanks in my region</button>}
+              {isAgent && <button className={view === "dashboard" ? "on" : ""} onClick={() => setTab("dashboard")}>Dashboard</button>}
               {isAgent && <button className={view === "sailings" ? "on" : ""} onClick={() => setTab("sailings")}>Sailing schedule</button>}
               <button className={view === "shipments" ? "on" : ""} onClick={() => setTab("shipments")}>{isAgent ? "Bookings" : "My shipments"}</button>
               {!isAgent && <button className={view === "sailings" ? "on" : ""} onClick={() => setTab("sailings")}>Sailing schedule</button>}
@@ -110,7 +114,8 @@ export default function App() {
         {!me && !meErr && <div style={{ color: MUTED }}>Loading…</div>}
         {me && !account && <div style={{ ...CARD, maxWidth: 520, margin: "40px auto" }}><div style={{ fontWeight: 800, marginBottom: 6 }}>No company linked to this login</div><div style={{ fontSize: 13, color: MUTED }}>Your e-mail is not linked to a customer account yet. Please contact your Genesis representative.</div><button style={{ ...BTN, marginTop: 12 }} onClick={signOut}>Sign out</button></div>}
         {account && forced && <ChangePassword forced onDone={loadMe} />}
-        {account && !forced && view === "shipments" && <ShipmentsView account={account} />}
+        {account && !forced && view === "dashboard" && <DashboardView account={{ ...account, preview: !!(me && me.preview) }} onOpenJob={(j) => { setFocusJob(j); setTab("shipments"); }} onGo={(t) => setTab(t)} />}
+        {account && !forced && view === "shipments" && <ShipmentsView account={account} focusJob={focusJob} onFocusDone={() => setFocusJob(null)} />}
         {account && !forced && view === "sailings" && <SailingsView account={account} />}
         {account && !forced && view === "region" && isAgent && <RegionView account={account} />}
         {account && !forced && view === "requests" && <BookingRequestsView account={account} />}
