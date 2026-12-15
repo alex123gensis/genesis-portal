@@ -101,6 +101,8 @@ export default function ShipmentsView({ account, focusJob = null, onFocusDone })
   useEffect(() => { if (focusJob && rows) { const r = rows.find((x) => x.job_number === focusJob); if (r) setOpen(r); onFocusDone && onFocusDone(); } }, [focusJob, rows, onFocusDone]);
 
   const counts = useMemo(() => { const c = {}; (rows || []).forEach((r) => { c[r.stage] = (c[r.stage] || 0) + 1; }); return c; }, [rows]);
+  // one portal account can cover several companies of a group (Inventory 136, e.g. every AQUACHEMIE entity): show the company on each row then
+  const multiCompany = useMemo(() => new Set((rows || []).map((r) => String(r.customer || "").trim().toUpperCase()).filter(Boolean)).size > 1, [rows]);
   const list = useMemo(() => {
     const s = q.trim().toLowerCase();
     return (rows || []).filter((r) => (scope === "ALL" || ACTIVE.has(r.stage)) && (!stageF || r.stage === stageF)
@@ -137,7 +139,7 @@ export default function ShipmentsView({ account, focusJob = null, onFocusDone })
             <thead><tr><th>Booking</th><th>Status</th><th>Progress</th><th>Route</th><th className="hide-sm">Product</th><th style={{ textAlign: "right" }}>Tanks</th><th>Depot out</th><th>Sailed</th><th>ETA / arrived</th><th>Vessel</th><th className="hide-sm">B/L</th></tr></thead>
             <tbody>{list.map((r) => (
               <tr key={r.job_number} className="row" onClick={() => setOpen(r)}>
-                <td style={{ fontFamily: "monospace", fontWeight: 700 }}>{r.job_number}{account.kind === "AGENT" && r.customer ? <div style={{ fontSize: 11, color: MUTED, fontFamily: "Inter, sans-serif", fontWeight: 400 }}>{r.customer}</div> : null}{account.kind === "AGENT" && <div style={{ marginTop: 3, display: "flex", gap: 4 }}>{roleTags(r.roles).map((t) => <Pill key={t} text={(ROLE_LABEL[t] || [t])[0]} color={(ROLE_LABEL[t] || [t, MUTED])[1]} />)}</div>}</td>
+                <td style={{ fontFamily: "monospace", fontWeight: 700 }}>{r.job_number}{(account.kind === "AGENT" || multiCompany) && r.customer ? <div style={{ fontSize: 11, color: MUTED, fontFamily: "Inter, sans-serif", fontWeight: 400 }}>{r.customer}</div> : null}{account.kind === "AGENT" && <div style={{ marginTop: 3, display: "flex", gap: 4 }}>{roleTags(r.roles).map((t) => <Pill key={t} text={(ROLE_LABEL[t] || [t])[0]} color={(ROLE_LABEL[t] || [t, MUTED])[1]} />)}</div>}</td>
                 <td><Pill stage={r.stage} /></td>
                 <td><Progress stage={r.stage} small /></td>
                 <td className="wrap">{r.pol} → {r.pod}</td><td className="hide-sm wrap">{r.product || "—"}</td>
